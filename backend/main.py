@@ -40,21 +40,29 @@ DEFAULT_ORIGINS = [
     "http://localhost:5173",
     "http://127.0.0.1:5173",
     "http://localhost:3000",
+    "http://127.0.0.1:3000",
 ]
 
+# When ALLOWED_ORIGINS env var is unset, also allow local LAN dev URLs and Vercel app previews
+# so a local developer testing their Vercel frontend against localhost:8000 does not hit CORS 400.
+DEFAULT_ORIGIN_REGEX = (
+    r"^https?://(localhost|127\.0\.0\.1|192\.168\.\d{1,3}\.\d{1,3})(:\d+)?$"
+    r"|^https://[a-zA-Z0-9-]+\.vercel\.app$"
+)
 
-def _parse_allowed_origins() -> Tuple[List[str], bool]:
+
+def _parse_allowed_origins() -> Tuple[List[str], Optional[str], bool]:
     raw = os.getenv("ALLOWED_ORIGINS", "").strip()
     if not raw:
-        return DEFAULT_ORIGINS, True
-    origins = [item.strip() for item in raw.split(",") if item.strip()]
+        return DEFAULT_ORIGINS, DEFAULT_ORIGIN_REGEX, True
+    origins = [item.strip().rstrip("/") for item in raw.split(",") if item.strip()]
     if "*" in origins:
         logger.warning(
             "ALLOWED_ORIGINS includes '*'. This allows any origin and should only be used "
             "for temporary local debugging."
         )
-        return ["*"], False
-    return origins, True
+        return ["*"], None, False
+    return origins, None, True
 
 
 class ShallowRegressorMLP(nn.Module):
@@ -206,11 +214,13 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
-allowed_origins, allow_credentials = _parse_allowed_origins()
+allowed_origins, allowed_origin_regex, allow_credentials = _parse_allowed_origins()
 app.add_middleware(
     CORSMiddleware,
     allow_origins=allowed_origins,
+    allow_origin_regex=allowed_origin_regex,
     allow_credentials=allow_credentials,
+    allow_private_network=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
